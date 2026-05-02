@@ -45,3 +45,11 @@ export const joinRequests = sqliteTable("join_requests", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+export const reactions = sqliteTable("reactions", {
+  id: text("id").primaryKey(),
+  groupId: text("group_id").notNull(),
+  emoji: text("emoji").notNull(),
+  userName: text("user_name").notNull(),
+  createdAt: integer("created_at").notNull(),
+});

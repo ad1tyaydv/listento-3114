@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { useRoom } from '../lib/useRoom';
+import { useWebSocket } from '../lib/useWebSocket';
 import { api } from '../lib/api';
 import { NowPlaying } from '../components/NowPlaying';
 import { Queue } from '../components/Queue';
@@ -16,17 +17,29 @@ function genToken(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 }
 
+function getOrCreateUserId(groupId: string): string {
+  const key = `groove_user_id_${groupId}`;
+  let userId = sessionStorage.getItem(key);
+  if (!userId) {
+    userId = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    sessionStorage.setItem(key, userId);
+  }
+  return userId;
+}
+
 export default function Room() {
   const params = useParams<{ id: string }>();
   const groupId = params?.id ?? null;
   const [, setLocation] = useLocation();
 
+  const [userId, setUserId] = useState<string>('');
   const [userName, setUserName] = useState<string>('');
   const [nameInput, setNameInput] = useState('');
   const [showAddSong, setShowAddSong] = useState(false);
   const [copied, setCopied] = useState(false);
   const [mobileTab, setMobileTab] = useState<'player' | 'queue'>('player');
   const [showListeners, setShowListeners] = useState(false);
+  const [wsListenerCount, setWsListenerCount] = useState<number | null>(null);
 
   // Approval flow
   const [requiresApproval, setRequiresApproval] = useState<boolean | null>(null);
@@ -43,11 +56,36 @@ export default function Room() {
     nextSong, prevSong, playSpecific, upvoteSong,
   } = useRoom(groupId, userName || null);
 
+  // Initialize userId and retrieve stored userName
   useEffect(() => {
     if (!groupId) return;
+    const id = getOrCreateUserId(groupId);
+    setUserId(id);
     const stored = sessionStorage.getItem(`groove_user_${groupId}`);
     if (stored) setUserName(stored);
   }, [groupId]);
+
+  // Connect to WebSocket to listen for real-time listener count
+  const handleWebSocketMessage = useCallback((msg: any) => {
+    if (msg.type === 'listener-count') {
+      setWsListenerCount(msg.count);
+    }
+  }, []);
+
+  const { send: wsSend } = useWebSocket(
+    groupId || '',
+    userId,
+    userName,
+    handleWebSocketMessage,
+    () => console.log('[Room] WebSocket connected'),
+    () => console.log('[Room] WebSocket disconnected')
+  );
+
+  // Only connect if we have all required data
+  useEffect(() => {
+    if (!groupId || !userId || !userName) return;
+    // WebSocket will auto-connect via useWebSocket hook
+  }, [groupId, userId, userName]);
 
   useEffect(() => {
     if (!groupId || isCreator) { setRequiresApproval(false); return; }
@@ -251,7 +289,7 @@ export default function Room() {
             </p>
           </div>
 
-          {/* Member count */}
+          {/* Member count — use WebSocket count if available, fall back to useRoom */}
           <div className="relative shrink-0">
             <button
               onClick={() => setShowListeners(v => !v)}
@@ -262,9 +300,9 @@ export default function Room() {
               }`}
             >
               <div className="w-1.5 h-1.5 rounded-full bg-[#a3e635] animate-pulse" />
-              <span>{memberCount}</span>
+              <span>{wsListenerCount !== null ? wsListenerCount : memberCount}</span>
               <span className={showListeners ? 'text-[#a3e635]/70' : 'text-white/40'}>
-                {memberCount === 1 ? 'listener' : 'listeners'}
+                {(wsListenerCount !== null ? wsListenerCount : memberCount) === 1 ? 'listener' : 'listeners'}
               </span>
               <svg
                 width="10" height="10" viewBox="0 0 24 24"
@@ -352,6 +390,7 @@ export default function Room() {
         <div className={`${mobileTab === 'queue' ? 'flex' : 'hidden'} md:flex flex-col flex-1 p-4 md:p-6 overflow-hidden`}>
           {roomData && (
             <Queue
+              groupId={groupId!}
               queue={roomData.queue}
               currentSongId={roomData.playback?.currentSongId ?? null}
               onPlay={playSpecific}
@@ -359,6 +398,7 @@ export default function Room() {
               onReorder={reorderQueue}
               onAddSong={() => setShowAddSong(true)}
               onUpvote={upvoteSong}
+              onUpvoteWebSocket={wsSend}
             />
           )}
         </div>
@@ -372,7 +412,7 @@ export default function Room() {
         />
       )}
 
-      <ReactionFab groupId={groupId!} userName={userName} />
+      <ReactionFab groupId={groupId!} userName={userName} userId={userId} />
 
       {isCreator && creatorToken && (
         <JoinRequestsPanel groupId={groupId!} creatorToken={creatorToken} />

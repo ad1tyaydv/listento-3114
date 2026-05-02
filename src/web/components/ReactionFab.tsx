@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useWebSocket } from '../lib/useWebSocket';
 
 const EMOJIS = [
   { emoji: '❤️', label: 'heart' },
@@ -10,70 +11,51 @@ const EMOJIS = [
 interface FloatingReaction {
   id: string;
   emoji: string;
-  x: number; // percent from left
+  x: number;
   userName: string;
 }
 
 interface Props {
   groupId: string;
   userName: string;
+  userId: string;
 }
 
-function genId() {
-  return Math.random().toString(36).slice(2) + Date.now().toString(36);
-}
-
-export function ReactionFab({ groupId, userName }: Props) {
+export function ReactionFab({ groupId, userName, userId }: Props) {
   const [open, setOpen] = useState(false);
   const [floating, setFloating] = useState<FloatingReaction[]>([]);
+  const seenRef = useRef<Set<string>>(new Set());
 
-  const storageKey = `groove_reactions_${groupId}`;
+  const handleWebSocketMessage = useCallback((msg: any) => {
+    if (msg.type === 'reaction' && !seenRef.current.has(msg.id)) {
+      seenRef.current.add(msg.id);
+      const x = 10 + Math.random() * 80;
+      setFloating(prev => [...prev, { id: msg.id, emoji: msg.emoji, x, userName: msg.userName }]);
 
-  // Broadcast a reaction
+      // Remove after animation
+      setTimeout(() => {
+        setFloating(prev => prev.filter(f => f.id !== msg.id));
+      }, 2800);
+    }
+  }, []);
+
+  const { send } = useWebSocket(
+    groupId,
+    userId,
+    userName,
+    handleWebSocketMessage,
+    () => console.log('[ReactionFab] Connected'),
+    () => console.log('[ReactionFab] Disconnected')
+  );
+
   const sendReaction = useCallback((emoji: string) => {
     setOpen(false);
-    const reactions = JSON.parse(localStorage.getItem(storageKey) || '[]');
-    reactions.push({
-      id: genId(),
+    send({
+      type: 'reaction',
       emoji,
       userName,
-      x: 10 + Math.random() * 80, // spread across width
-      ts: Date.now(),
     });
-    localStorage.setItem(storageKey, JSON.stringify(reactions));
-  }, [storageKey, userName]);
-
-  // Poll localStorage for new reactions & render them
-  useEffect(() => {
-    const seen = new Set<string>();
-
-    const poll = setInterval(() => {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return;
-      const reactions: { id: string; emoji: string; userName: string; x: number; ts: number }[] = JSON.parse(raw);
-      const now = Date.now();
-
-      // Prune old ones (> 4s)
-      const fresh = reactions.filter(r => now - r.ts < 4000);
-      if (fresh.length !== reactions.length) {
-        localStorage.setItem(storageKey, JSON.stringify(fresh));
-      }
-
-      // Add unseen to floating
-      for (const r of fresh) {
-        if (!seen.has(r.id)) {
-          seen.add(r.id);
-          setFloating(prev => [...prev, { id: r.id, emoji: r.emoji, x: r.x, userName: r.userName }]);
-          // Remove after animation
-          setTimeout(() => {
-            setFloating(prev => prev.filter(f => f.id !== r.id));
-          }, 2800);
-        }
-      }
-    }, 200);
-
-    return () => clearInterval(poll);
-  }, [storageKey]);
+  }, [send, userName]);
 
   // Close FAB on outside click
   useEffect(() => {

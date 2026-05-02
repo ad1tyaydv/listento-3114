@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
-import { Song } from '../lib/api';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Song, api } from '../lib/api';
 import { Button } from './ui/button';
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
   onReorder: (songs: Song[]) => void;
   onAddSong: () => void;
   onUpvote: (songId: string) => Promise<{ votes: number | null; alreadyVoted?: boolean } | null>;
+  groupId: string;
+  onUpvoteWebSocket?: (msg: any) => void;
 }
 
 // Read the stable voter token from localStorage (same one useRoom uses)
@@ -34,21 +36,48 @@ function saveVotedSet(groupId: string, set: Set<string>) {
   localStorage.setItem(`groove_voted_${groupId}`, JSON.stringify([...set]));
 }
 
-export function Queue({ queue, currentSongId, onPlay, onDelete, onReorder, onAddSong, onUpvote }: Props) {
+export function Queue({ queue, currentSongId, onPlay, onDelete, onReorder, onAddSong, onUpvote, groupId, onUpvoteWebSocket }: Props) {
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragItemRef = useRef<number | null>(null);
 
   // Extract groupId from first song (all songs share it)
-  const groupId = queue[0]?.groupId ?? '';
+  const actualGroupId = groupId || (queue[0]?.groupId ?? '');
 
   const [voted, setVoted] = useState<Set<string>>(new Set());
   const [optimisticVotes, setOptimisticVotes] = useState<Record<string, number>>({});
+  // Track server votes separately for real-time updates
+  const [serverVotes, setServerVotes] = useState<Record<string, number>>({});
+  const lastPollRef = useRef<number>(0);
 
   // Load persisted voted set on mount / groupId change
   useEffect(() => {
-    if (groupId) setVoted(getVotedSet(groupId));
-  }, [groupId]);
+    if (actualGroupId) setVoted(getVotedSet(actualGroupId));
+  }, [actualGroupId]);
+
+  // Poll for vote updates every 500ms
+  useEffect(() => {
+    if (!actualGroupId) return;
+    
+    const poll = setInterval(async () => {
+      try {
+        const updatedSongs = await api.getVotesSince(actualGroupId, lastPollRef.current);
+        if (updatedSongs.length > 0) {
+          lastPollRef.current = Date.now();
+          // Update server votes cache
+          const newServerVotes: Record<string, number> = { ...serverVotes };
+          for (const song of updatedSongs) {
+            newServerVotes[song.id] = song.votes ?? 0;
+          }
+          setServerVotes(newServerVotes);
+        }
+      } catch (err) {
+        console.error('Failed to fetch vote updates:', err);
+      }
+    }, 500);
+
+    return () => clearInterval(poll);
+  }, [actualGroupId]);
 
   const handleDragStart = (e: React.DragEvent, idx: number) => {
     dragItemRef.current = idx;
@@ -80,13 +109,23 @@ export function Queue({ queue, currentSongId, onPlay, onDelete, onReorder, onAdd
     if (voted.has(song.id)) return;
 
     // Optimistic update
-    const current = optimisticVotes[song.id] ?? song.votes ?? 0;
+    const current = getVotes(song);
     setOptimisticVotes(prev => ({ ...prev, [song.id]: current + 1 }));
     const newVoted = new Set(voted).add(song.id);
     setVoted(newVoted);
-    if (groupId) saveVotedSet(groupId, newVoted);
+    if (actualGroupId) saveVotedSet(actualGroupId, newVoted);
 
     const result = await onUpvote(song.id);
+
+    // Broadcast upvote via WebSocket for real-time updates to other users
+    if (result && !result.alreadyVoted && onUpvoteWebSocket) {
+      const newVotes = result.votes ?? (current + 1);
+      onUpvoteWebSocket({
+        type: 'upvote',
+        songId: song.id,
+        votes: newVotes,
+      });
+    }
 
     // If server rejected (already voted from another tab), revert
     if (result?.alreadyVoted) {
@@ -97,7 +136,12 @@ export function Queue({ queue, currentSongId, onPlay, onDelete, onReorder, onAdd
     }
   };
 
-  const getVotes = (song: Song) => optimisticVotes[song.id] ?? song.votes ?? 0;
+  const getVotes = (song: Song) => {
+    // Priority: optimistic > server cache > song's current votes
+    if (optimisticVotes[song.id] !== undefined) return optimisticVotes[song.id];
+    if (serverVotes[song.id] !== undefined) return serverVotes[song.id];
+    return song.votes ?? 0;
+  };
 
   const currentSong = queue.find(s => s.id === currentSongId);
   const upcomingQueue = queue

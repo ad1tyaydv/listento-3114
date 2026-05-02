@@ -334,14 +334,14 @@ export function NowPlaying({ currentSong, playback, onPlayPause, onNext, onPrev,
           </div>
         </>
       ) : (
-        <div className="flex flex-col items-center justify-center h-64 text-center">
-          <div className="w-24 h-24 rounded-full border-2 border-dashed border-[#262626] flex items-center justify-center mb-4">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="#404040">
+        <div className="flex flex-col items-center justify-center w-full py-16 text-center">
+          <div className="w-36 h-36 rounded-full border-2 border-dashed border-[#262626] flex items-center justify-center mb-6">
+            <svg width="52" height="52" viewBox="0 0 24 24" fill="#404040">
               <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
             </svg>
           </div>
-          <p className="text-white/20 text-sm font-medium">No song playing</p>
-          <p className="text-white/12 text-xs mt-1 font-medium">Add songs to the queue</p>
+          <p className="text-white/30 text-base font-semibold">No song playing</p>
+          <p className="text-white/20 text-sm mt-1 font-medium">Add songs to the queue to get started</p>
         </div>
       )}
     </div>

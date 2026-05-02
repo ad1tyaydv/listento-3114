@@ -152,4 +152,27 @@ export const api = {
     });
     return res.json();
   },
+
+  sendReaction: async (groupId: string, emoji: string, userName: string): Promise<{ id: string; emoji: string; userName: string; createdAt: number }> => {
+    const res = await fetch(`${BASE}/groups/${groupId}/reactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ emoji, userName }),
+    });
+    if (!res.ok) throw new Error('Failed to send reaction');
+    return res.json();
+  },
+
+  getReactions: async (groupId: string): Promise<{ id: string; emoji: string; userName: string; createdAt: number; groupId: string }[]> => {
+    const res = await fetch(`${BASE}/groups/${groupId}/reactions`);
+    if (!res.ok) return [];
+    return res.json();
+  },
+
+  getVotesSince: async (groupId: string, since?: number): Promise<Song[]> => {
+    const query = since ? `?since=${since}` : '';
+    const res = await fetch(`${BASE}/groups/${groupId}/votes-since${query}`);
+    if (!res.ok) return [];
+    return res.json();
+  },
 };

@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
 import { cors } from "hono/cors";
 import { drizzle } from 'drizzle-orm/d1';
-import { groups, songs, playbackState, joinRequests, songVoters } from './database/schema';
+import { groups, songs, playbackState, joinRequests, songVoters, reactions } from './database/schema';
 import { eq, asc, and, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
+import { RoomHub } from './durable-objects/room-hub';
 
-type Bindings = { DB: D1Database };
+type Bindings = { DB: D1Database; ROOM_HUB: DurableObjectNamespace };
 const app = new Hono<{ Bindings: Bindings }>().basePath('api');
 app.use(cors({ origin: "*" }));
 
@@ -239,5 +240,81 @@ app.post('/groups/:id/playback/prev', async (c) => {
   return c.json({ currentSongId: queue[prevIdx].id });
 });
 
+// ─── Reactions ────────────────────────────────────────────────────────────────
+
+app.post('/groups/:id/reactions', async (c) => {
+  const db = drizzle(c.env.DB);
+  const groupId = c.req.param('id');
+  const { emoji, userName } = await c.req.json<{ emoji: string; userName: string }>();
+
+  if (!emoji || !userName) return c.json({ error: 'emoji and userName required' }, 400);
+
+  const id = nanoid(10);
+  const now = Date.now();
+  await db.insert(reactions).values({ id, groupId, emoji, userName, createdAt: now });
+
+  return c.json({ id, emoji, userName, createdAt: now });
+});
+
+// Get recent reactions (last 5 seconds)
+app.get('/groups/:id/reactions', async (c) => {
+  const db = drizzle(c.env.DB);
+  const groupId = c.req.param('id');
+  const now = Date.now();
+  const recent = await db.select()
+    .from(reactions)
+    .where(and(eq(reactions.groupId, groupId), sql`${reactions.createdAt} > ${now - 5000}`))
+    .orderBy(sql`${reactions.createdAt} DESC`);
+
+  return c.json(recent);
+});
+
+// Get vote updates since timestamp (for real-time upvotes)
+app.get('/groups/:id/votes-since', async (c) => {
+  const db = drizzle(c.env.DB);
+  const groupId = c.req.param('id');
+  const sinceParam = c.req.query('since');
+  const since = sinceParam ? parseInt(sinceParam) : Date.now() - 5000;
+
+  const songs_list = await db.select()
+    .from(songs)
+    .where(and(eq(songs.groupId, groupId), sql`${songs.createdAt} > ${since}`));
+
+  return c.json(songs_list);
+});
+
+// ─── WebSocket ────────────────────────────────────────────────────────────────
+
+app.get('/groups/:id/ws', async (c) => {
+  const groupId = c.req.param('id');
+  const userId = c.req.query('userId') || '';
+  const userName = c.req.query('userName') || 'Anonymous';
+
+  try {
+    // Get Durable Object for this room
+    const id = c.env.ROOM_HUB.idFromName(groupId);
+    const stub = c.env.ROOM_HUB.get(id);
+
+    // Build request to Durable Object
+    // Use an absolute URL (the scheme/host doesn't matter for local Durable Objects)
+    const url = new URL('http://localhost/ws');
+    url.searchParams.set('userId', userId);
+    url.searchParams.set('userName', userName);
+    
+    // Copy relevant headers for WebSocket upgrade
+    const headers = new Headers({
+      'Upgrade': 'websocket',
+      'Connection': 'Upgrade',
+    });
+
+    const response = await stub.fetch(url.toString(), { headers });
+    return response;
+  } catch (err) {
+    console.error('WebSocket route error:', err);
+    return c.json({ error: 'WebSocket connection failed' }, 500);
+  }
+});
+
 app.get('/ping', (c) => c.json({ message: `Pong! ${Date.now()}` }));
+export { RoomHub };
 export default app;
