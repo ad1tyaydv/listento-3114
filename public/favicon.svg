@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Background circle - lime green -->
+  <circle cx="16" cy="16" r="16" fill="#a3e635"/>
+  <!-- Music note / center dot motif -->
+  <!-- Outer ring -->
+  <circle cx="16" cy="16" r="8" fill="none" stroke="#0a0a0a" stroke-width="2.5"/>
+  <!-- Center hole -->
+  <circle cx="16" cy="16" r="3" fill="#0a0a0a"/>
+  <!-- Tone arm / play indicator -->
+  <line x1="16" y1="8" x2="22" y2="4" stroke="#0a0a0a" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="22.5" cy="3.5" r="1.5" fill="#0a0a0a"/>
+</svg>

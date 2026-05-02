@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 
 export interface WebSocketMessage {
-  type: 'reaction' | 'upvote' | 'listener-joined' | 'listener-left' | 'listener-count' | 'pong';
+  type: 'upvote' | 'listener-joined' | 'listener-left' | 'listener-count' | 'pong';
   [key: string]: any;
 }
 
@@ -14,23 +14,35 @@ export function useWebSocket(
   onDisconnected?: () => void
 ) {
   const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mountedRef = useRef(true);
+
+  // Stable refs for callbacks — avoids reconnecting when parent re-renders
+  const onMessageRef = useRef(onMessage);
+  const onConnectedRef = useRef(onConnected);
+  const onDisconnectedRef = useRef(onDisconnected);
+  useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
+  useEffect(() => { onConnectedRef.current = onConnected; }, [onConnected]);
+  useEffect(() => { onDisconnectedRef.current = onDisconnected; }, [onDisconnected]);
 
   const connect = useCallback(() => {
+    // Don't connect until we have all required info
+    if (!groupId || !userId || !userName) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
+    if (wsRef.current?.readyState === WebSocket.CONNECTING) return;
 
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/api/groups/${groupId}/ws?userId=${userId}&userName=${encodeURIComponent(userName)}`;
+      const wsUrl = `${protocol}//${window.location.host}/api/groups/${groupId}/ws?userId=${encodeURIComponent(userId)}&userName=${encodeURIComponent(userName)}`;
 
       const ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
+        if (!mountedRef.current) { ws.close(); return; }
         console.log('[WS] Connected to room:', groupId);
-        onConnected?.();
+        onConnectedRef.current?.();
 
-        // Send ping every 30s to keep connection alive
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
         pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -42,9 +54,9 @@ export function useWebSocket(
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          onMessage(msg);
+          onMessageRef.current(msg);
         } catch (err) {
-          console.error('Error parsing WebSocket message:', err);
+          console.error('[WS] Error parsing message:', err);
         }
       };
 
@@ -53,45 +65,54 @@ export function useWebSocket(
       };
 
       ws.onclose = () => {
+        if (!mountedRef.current) return;
         console.log('[WS] Disconnected from room:', groupId);
-        onDisconnected?.();
+        onDisconnectedRef.current?.();
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
 
-        // Attempt reconnect after 3s
+        // Reconnect after 3s
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = setTimeout(() => connect(), 3000);
+        reconnectTimeoutRef.current = setTimeout(() => {
+          if (mountedRef.current) connect();
+        }, 3000);
       };
 
       wsRef.current = ws;
     } catch (err) {
       console.error('[WS] Connection error:', err);
-      // Retry after 3s
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = setTimeout(() => connect(), 3000);
+      reconnectTimeoutRef.current = setTimeout(() => {
+        if (mountedRef.current) connect();
+      }, 3000);
     }
-  }, [groupId, userId, userName, onMessage, onConnected, onDisconnected]);
+  // Only re-run when the actual connection params change
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupId, userId, userName]);
 
-  const send = useCallback((msg: WebSocketMessage) => {
+  const send = useCallback((msg: Record<string, any>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     } else {
-      console.warn('[WS] WebSocket not connected');
+      console.warn('[WS] Not connected, dropping message:', msg.type);
     }
   }, []);
 
-  const disconnect = useCallback(() => {
-    if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-    if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-  }, []);
-
+  // Connect / reconnect when params change
   useEffect(() => {
-    connect();
-    return () => disconnect();
-  }, [connect, disconnect]);
+    mountedRef.current = true;
+    if (groupId && userId && userName) {
+      connect();
+    }
+    return () => {
+      mountedRef.current = false;
+      if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [connect, groupId, userId, userName]);
 
   return { send, isConnected: wsRef.current?.readyState === WebSocket.OPEN };
 }

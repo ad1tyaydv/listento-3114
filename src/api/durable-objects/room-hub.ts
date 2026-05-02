@@ -47,15 +47,6 @@ export class RoomHub {
       const session = this.sessions.get(ws);
 
       switch (data.type) {
-        case 'reaction':
-          this.broadcast({
-            type: 'reaction',
-            emoji: data.emoji,
-            userName: session?.userName || 'User',
-            id: Math.random().toString(36).slice(2),
-          });
-          break;
-
         case 'upvote':
           this.broadcast({
             type: 'upvote',

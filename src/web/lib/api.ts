@@ -139,6 +139,15 @@ export const api = {
     return res.json();
   },
 
+  songEnded: async (groupId: string, finishedSongId: string): Promise<{ currentSongId: string | null; deleted: string }> => {
+    const res = await fetch(`${BASE}/groups/${groupId}/playback/ended`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ finishedSongId }),
+    });
+    return res.json();
+  },
+
   prevSong: async (groupId: string): Promise<{ currentSongId: string }> => {
     const res = await fetch(`${BASE}/groups/${groupId}/playback/prev`, { method: 'POST' });
     return res.json();
@@ -153,19 +162,23 @@ export const api = {
     return res.json();
   },
 
-  sendReaction: async (groupId: string, emoji: string, userName: string): Promise<{ id: string; emoji: string; userName: string; createdAt: number }> => {
-    const res = await fetch(`${BASE}/groups/${groupId}/reactions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emoji, userName }),
-    });
-    if (!res.ok) throw new Error('Failed to send reaction');
-    return res.json();
+  searchYoutube: async (query: string): Promise<{ youtubeId: string; title: string; thumbnail: string; channel: string; duration: string }[]> => {
+    const res = await fetch(`${BASE}/search?q=${encodeURIComponent(query)}`);
+    if (!res.ok) return [];
+    const data = await res.json() as { results: any[] };
+    return data.results ?? [];
   },
 
-  getReactions: async (groupId: string): Promise<{ id: string; emoji: string; userName: string; createdAt: number; groupId: string }[]> => {
-    const res = await fetch(`${BASE}/groups/${groupId}/reactions`);
-    if (!res.ok) return [];
+  autoAdd: async (groupId: string, currentTitle: string | null, addedBy: string): Promise<Song> => {
+    const res = await fetch(`${BASE}/groups/${groupId}/auto-add`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentTitle, addedBy }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({})) as any;
+      throw new Error(err?.error || 'Auto-add failed');
+    }
     return res.json();
   },
 

@@ -48,7 +48,7 @@ export default function Index() {
           <div className="w-8 h-8 rounded-full bg-[#a3e635] flex items-center justify-center">
             <div className="w-2 h-2 rounded-full bg-[#0a0a0a]" />
           </div>
-          <span className="text-white font-black text-xl tracking-tight">GrooveRoom</span>
+          <span className="text-white font-black text-xl tracking-tight">Listento</span>
         </div>
 
       </header>

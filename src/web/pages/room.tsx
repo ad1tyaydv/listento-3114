@@ -11,7 +11,6 @@ import { ListenersPanel } from '../components/ListenersPanel';
 import { JoinRequestsPanel } from '../components/JoinRequestsPanel';
 import { WaitingRoom } from '../components/WaitingRoom';
 import { Button } from '../components/ui/button';
-import { ReactionFab } from '../components/ReactionFab';
 
 function genToken(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -40,6 +39,7 @@ export default function Room() {
   const [mobileTab, setMobileTab] = useState<'player' | 'queue'>('player');
   const [showListeners, setShowListeners] = useState(false);
   const [wsListenerCount, setWsListenerCount] = useState<number | null>(null);
+  const [isAutoAdding, setIsAutoAdding] = useState(false);
 
   // Approval flow
   const [requiresApproval, setRequiresApproval] = useState<boolean | null>(null);
@@ -53,7 +53,7 @@ export default function Room() {
   const {
     roomData, loading, error, memberCount, members, removeMember,
     updatePlayback, addSong, deleteSong, reorderQueue,
-    nextSong, prevSong, playSpecific, upvoteSong,
+    nextSong, prevSong, playSpecific, upvoteSong, refresh,
   } = useRoom(groupId, userName || null);
 
   // Initialize userId and retrieve stored userName
@@ -69,6 +69,8 @@ export default function Room() {
   const handleWebSocketMessage = useCallback((msg: any) => {
     if (msg.type === 'listener-count') {
       setWsListenerCount(msg.count);
+    } else if (msg.type === 'listener-joined' || msg.type === 'listener-left') {
+      if (msg.totalListeners != null) setWsListenerCount(msg.totalListeners);
     }
   }, []);
 
@@ -109,8 +111,12 @@ export default function Room() {
   }, [updatePlayback]);
 
   const handleEnded = useCallback(async () => {
-    await nextSong();
-  }, [nextSong]);
+    if (!groupId) return;
+    const currentSongId = roomData?.playback?.currentSongId;
+    if (!currentSongId) return;
+    await api.songEnded(groupId, currentSongId);
+    await refresh();
+  }, [groupId, roomData?.playback?.currentSongId, refresh]);
 
   const handleAddSong = useCallback(async (song: {
     youtubeId: string; title: string; thumbnail: string; duration: string; addedBy: string;
@@ -130,6 +136,26 @@ export default function Room() {
       style: { background: '#111', border: '1px solid #262626', color: '#737373' }
     });
   }, [deleteSong]);
+
+  const handleAutoAdd = useCallback(async () => {
+    if (!groupId || isAutoAdding) return;
+    setIsAutoAdding(true);
+    try {
+      const currentSong = roomData?.queue.find(s => s.id === roomData?.playback?.currentSongId) ?? null;
+      const fallbackSong = !currentSong && roomData?.queue.length ? roomData.queue[0] : null;
+      const titleHint = currentSong?.title ?? fallbackSong?.title ?? null;
+      await api.autoAdd(groupId, titleHint, userName);
+      toast.success('Song auto-added to queue!', {
+        style: { background: '#111', border: '1px solid #262626', color: '#fafafa' }
+      });
+    } catch (err: any) {
+      toast.error(err?.message || 'Auto-add failed', {
+        style: { background: '#111', border: '1px solid #262626', color: '#ef4444' }
+      });
+    } finally {
+      setIsAutoAdding(false);
+    }
+  }, [groupId, isAutoAdding, roomData, userName]);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(window.location.href).then(() => {
@@ -398,7 +424,11 @@ export default function Room() {
               onReorder={reorderQueue}
               onAddSong={() => setShowAddSong(true)}
               onUpvote={upvoteSong}
+              onAutoAdd={handleAutoAdd}
+              isAutoAdding={isAutoAdding}
               onUpvoteWebSocket={wsSend}
+              userName={userName}
+              onAddFromSearch={handleAddSong}
             />
           )}
         </div>
@@ -411,8 +441,6 @@ export default function Room() {
           onClose={() => setShowAddSong(false)}
         />
       )}
-
-      <ReactionFab groupId={groupId!} userName={userName} userId={userId} />
 
       {isCreator && creatorToken && (
         <JoinRequestsPanel groupId={groupId!} creatorToken={creatorToken} />

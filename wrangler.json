@@ -39,5 +39,10 @@
       }
     ]
   },
-  "migrations": []
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_classes": ["RoomHub"]
+    }
+  ]
 }
